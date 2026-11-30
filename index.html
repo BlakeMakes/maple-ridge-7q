@@ -167,6 +167,12 @@ body.dragging{user-select:none;-webkit-user-select:none}
 textarea.tall{min-height:170px}
 .add .field input,.add .field select{flex:none;width:100%}
 .coming .item{align-items:flex-start}
+.subtoggle{font-size:12.5px;color:var(--accent);padding:5px 0 2px;display:block}
+.subs{margin:2px 0 6px;border-left:2px solid var(--line);padding-left:10px}
+.subitem{display:flex;align-items:center;gap:8px;padding:3px 0}
+.subitem .chk{width:20px;height:20px;border-radius:6px}
+.subitem .chk.on::after{left:5px;top:1px;width:5px;height:10px}
+.subitem.done .ititle{color:var(--muted);text-decoration:line-through}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -258,10 +264,10 @@ const todayStr=()=>ymd(new Date());
 /* ---------- state ---------- */
 let S=null;           // persisted data
 const U={level:'week',key:keyOf('week',new Date()),day:todayStr(),open:{},showAll:{}};
-const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{}});
+const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{},subs:[]});
 function normalize(o){
   const s=Object.assign(emptyState(),o||{});
-  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};
+  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};s.subs=s.subs||[];
   s.goals.forEach(g=>{g.details=g.details||'';g.group=g.group||'';if(g.measure===undefined)g.measure=null;});
   s.items.forEach(i=>{i.details=i.details||'';i.due=i.due||'';});
   s.routines.forEach(r=>{if(r.weekday===undefined)r.weekday=null;r.start=r.start||'';r.end=r.end||'';r.minHits=r.minHits||0;});
@@ -434,7 +440,27 @@ function itemRow(i,opts){
     :`<button class="chk ${done?'on':''}" data-act="toggle" data-id="${i.id}" aria-label="${done?'Mark not done':'Mark done'}"></button>`;
   const grip=i.level==='week'?`<button class="grip" data-grip="${i.id}" aria-label="Drag onto a day">⋮⋮</button>`:'';
   const sun=i.level==='week'&&!opts.noSun?`<button class="sun ${i.day===U.day?'on':''}" data-act="sun" data-id="${i.id}" aria-label="${i.day===U.day?'Unschedule':'Schedule on selected day'}">☀</button>`:'';
-  return `<div class="item ${done?'done':''}">${grip}${ctl}<div style="flex:1;min-width:0"><button class="ititle" data-act="edit" data-id="${i.id}">${esc(i.title)}</button>${chipsFor(i)}${i.details?`<div class="sub clamp">${esc(i.details)}</div>`:''}</div>${sun}</div>`;
+  return `<div class="item ${done?'done':''}">${grip}${ctl}<div style="flex:1;min-width:0"><button class="ititle" data-act="edit" data-id="${i.id}">${esc(i.title)}</button>${chipsFor(i)}${i.details?`<div class="sub clamp">${esc(i.details)}</div>`:''}${subBlock(i)}</div>${sun}</div>`;
+}
+const liveSubs=pid=>S.subs.filter(x=>x.parent===pid&&(x.status==='open'||x.status==='done'));
+function recalcParent(p){
+  const subs=liveSubs(p.id);
+  if(!subs.length||(p.status!=='open'&&p.status!=='done'))return;
+  const all=subs.every(x=>x.status==='done');
+  p.status=all?'done':'open';p.count=all?p.target:0;
+}
+function subBlock(i){
+  const subs=liveSubs(i.id);
+  if(!subs.length)return '';
+  const open=!!U.open['sub|'+i.id],d=subs.filter(x=>x.status==='done').length;
+  let h=`<button class="subtoggle" data-act="subexp" data-id="${i.id}" aria-expanded="${open}">${open?'▾':'▸'} ${d}/${subs.length} subtasks</button>`;
+  if(open)h+=`<div class="subs">${subs.map(x=>`<div class="subitem ${x.status==='done'?'done':''}"><button class="chk ${x.status==='done'?'on':''}" data-act="subdone" data-id="${x.id}" aria-label="${x.status==='done'?'Mark subtask not done':'Mark subtask done'}"></button><button class="ititle" data-act="editsub" data-id="${x.id}">${esc(x.title)}</button></div>`).join('')}<div class="add"><input type="text" id="sub-${i.id}" data-subof="${i.id}" placeholder="Add a subtask" maxlength="140"><button class="btn ghost sm" data-act="addsub" data-id="${i.id}">Add</button></div></div>`;
+  return h;
+}
+function editSubSheet(id){
+  const x=S.subs.find(y=>y.id===id);if(!x)return;
+  openSheet(`<h3>Edit subtask</h3><label class="field">Title<input type="text" id="s-title" value="${esc(x.title)}" maxlength="140"></label>
+    <div class="btnrow"><button class="btn" data-act="savesub" data-id="${id}">Save</button><button class="btn danger" data-act="delsub" data-id="${id}">Delete</button><button class="btn ghost" data-act="closesheet">Cancel</button></div>`);
 }
 function goalRow(g){
   const p=goalProgress(g),pg=g.parent&&goalById(g.parent),m=g.measure,act=g.status==='active'||g.status==='done';
@@ -670,6 +696,7 @@ function editItemSheet(id){
     ${wk?`<label class="field">Scheduled day<select id="e-day"><option value="">Not scheduled</option>${days}</select></label>`
         :`<label class="field">Due date<input type="date" id="e-due" value="${esc(i.due||'')}"></label>
           <label class="field">Schedule on a specific day (moves it into that week)<input type="date" id="e-sched"></label>`}
+    ${(!i.routine&&i.target===1)?`<label class="field">Add subtasks (one per line)<textarea id="e-subs" rows="3" placeholder="Each line becomes a subtask. The task completes when all are done."></textarea></label>`:''}
     <label class="field">Goal<select id="e-goal"><option value="">No goal</option>${opts.map(g=>`<option value="${g.id}" ${i.goal===g.id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label>
     <label class="field">Times to complete<input type="number" id="e-target" min="1" max="31" value="${i.target}" inputmode="numeric"></label>
     <div class="btnrow"><button class="btn" data-act="saveitem" data-id="${id}">Save</button>
@@ -727,8 +754,13 @@ function carryOne(id,how){
     const i=itemById(id);if(!i)return;
     if(how==='carry'){
       i.status='carried';
-      S.items.push(Object.assign({},i,{id:uid(),period:U.key,day:null,status:'open',count:0,carried:(i.carried||0)+1}));
-    }else i.status='dropped';
+      const nid=uid();
+      S.items.push(Object.assign({},i,{id:nid,period:U.key,day:null,status:'open',count:0,carried:(i.carried||0)+1}));
+      S.subs.filter(x=>x.parent===id&&x.status==='open').forEach(x=>{x.status='carried';S.subs.push({id:uid(),parent:nid,title:x.title,status:'open'});});
+    }else{
+      i.status='dropped';
+      S.subs.forEach(x=>{if(x.parent===id&&x.status==='open')x.status='dropped';});
+    }
   }else{
     const g=goalById(id);if(!g)return;
     if(how==='carry'){
@@ -777,7 +809,7 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredIns
 function importSheet(){
   pendingImport=null;
   openSheet(`<h3>Import data</h3><div class="sub" style="margin-bottom:10px">Import replaces everything in this planner. Paste JSON copied from the earlier prototype, or choose a backup file.</div>
-    <label class="field">Backup file<input type="file" id="imp-file" accept="application/json,.json"></label>
+    <label class="field">Backup file<input type="file" id="imp-file" accept="*/*"></label>
     <label class="field">Or paste JSON<textarea id="imp-text" placeholder="{ ... }"></textarea></label>
     <div class="sub" id="impmsg"></div>
     <div class="btnrow"><button class="btn ghost" data-act="importpaste">Check data</button><button class="btn" data-act="confirmimport" id="imp-go" style="display:none">Replace my data</button><button class="btn ghost" data-act="closesheet">Cancel</button></div>`);
@@ -967,6 +999,88 @@ Object.assign(A,{
   },
   tiers:()=>{tiersSheet();return 'keep';},
   savetiers:()=>{S.tiers=S.tiers||{};CATS.forEach(c=>{S.tiers[c]=gv('tier-'+c)||'active';});save();closeSheet();}
+});
+
+/* ---------- backup sheet with visible feedback ---------- */
+const backupName=()=>'planner-backup-'+todayStr();
+const setBk=t=>{const m=document.getElementById('bkmsg');if(m)m.textContent=t;};
+const errName=e=>(e&&(e.name||e.message))||'unknown error';
+function backupSheet(){
+  const lb=S.lastBackup?new Date(S.lastBackup).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'never';
+  openSheet(`<h3>Back up</h3><div class="sub" style="margin-bottom:12px">Last backup: ${lb}. A backup is one file with everything in the planner. Keep a copy somewhere other than this phone, such as Google Drive.</div>
+    <div class="btnrow"><button class="btn" data-act="bk-share">Share or save to Drive</button><button class="btn ghost" data-act="bk-download">Download file</button><button class="btn ghost" data-act="bk-copy">Copy to clipboard</button><button class="btn ghost" data-act="closesheet">Close</button></div>
+    <div class="sub" id="bkmsg" style="margin-top:12px;min-height:44px" role="status"></div><div id="bkbox"></div>`);
+}
+function markBackup(msg){S.lastBackup=new Date().toISOString();save();setBk(msg);render();}
+Object.assign(A,{
+  exportdata:()=>{backupSheet();return 'keep';},
+  'bk-share':async()=>{
+    try{
+      if(!navigator.share){setBk('Sharing is not available in this app. Use Download file or Copy to clipboard.');return 'keep';}
+      const file=new File([JSON.stringify(S,null,1)],backupName()+'.txt',{type:'text/plain'});
+      if(navigator.canShare&&!navigator.canShare({files:[file]})){setBk('This phone will not share files from the app. Use Download file or Copy to clipboard.');return 'keep';}
+      await navigator.share({files:[file],title:'Planner backup'});
+      markBackup('Shared. Check that you picked a place that is not only on this phone.');
+    }catch(e){setBk(e&&e.name==='AbortError'?'Cancelled. Nothing was saved.':'Sharing failed ('+errName(e)+'). Use Download file or Copy to clipboard.');}
+    return 'keep';
+  },
+  'bk-download':()=>{
+    try{
+      const blob=new Blob([JSON.stringify(S,null,1)],{type:'application/json'});
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=backupName()+'.json';a.rel='noopener';
+      document.body.appendChild(a);a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},5000);
+      markBackup('Download started. Look for the file in your Downloads folder, then move a copy to Google Drive.');
+    }catch(e){setBk('Download failed ('+errName(e)+'). Use Copy to clipboard.');}
+    return 'keep';
+  },
+  'bk-copy':async()=>{
+    const json=JSON.stringify(S,null,1);
+    try{await navigator.clipboard.writeText(json);markBackup('Copied. Paste it into a note or an email to yourself.');}
+    catch(e){
+      const box=document.getElementById('bkbox');
+      if(box){box.innerHTML='<textarea id="bk-text" readonly rows="6" style="margin-top:10px"></textarea>';const t=document.getElementById('bk-text');t.value=json;t.focus();t.select();}
+      setBk('Copying was blocked. Press and hold in the box below, choose Select all, then Copy.');
+    }
+    return 'keep';
+  }
+});
+
+const _saveitem=A.saveitem,_dropitem=A.dropitem,_delitem=A.delitem;
+Object.assign(A,{
+  toggle:b=>{
+    const i=itemById(b.dataset.id);if(!i)return;
+    const subs=liveSubs(i.id);
+    if(subs.length){const all=subs.every(x=>x.status==='done');subs.forEach(x=>{x.status=all?'open':'done';});i.status=all?'open':'done';i.count=all?0:i.target;}
+    else toggle(i);
+    save();
+  },
+  subexp:b=>{const k='sub|'+b.dataset.id;U.open[k]=!U.open[k];},
+  subdone:b=>{const x=S.subs.find(y=>y.id===b.dataset.id);if(!x)return;x.status=x.status==='done'?'open':'done';const p=itemById(x.parent);if(p)recalcParent(p);save();},
+  addsub:b=>{
+    const pid=b.dataset.id,inp=document.getElementById('sub-'+pid);if(!inp)return;
+    const t=inp.value.trim();if(!t)return;
+    S.subs.push({id:uid(),parent:pid,title:t,status:'open'});
+    const p=itemById(pid);if(p)recalcParent(p);
+    U.open['sub|'+pid]=true;save();
+  },
+  editsub:b=>{editSubSheet(b.dataset.id);return 'keep';},
+  savesub:b=>{const x=S.subs.find(y=>y.id===b.dataset.id);if(!x)return;const t=gv('s-title').trim();if(t)x.title=t;save();closeSheet();},
+  delsub:b=>{const x=S.subs.find(y=>y.id===b.dataset.id);if(!x)return;S.subs=S.subs.filter(y=>y.id!==x.id);const p=itemById(x.parent);if(p)recalcParent(p);save();closeSheet();},
+  saveitem:b=>{
+    const i=itemById(b.dataset.id);
+    const lines=gv('e-subs').split('\n').map(x=>x.trim()).filter(Boolean);
+    _saveitem(b);
+    if(i&&lines.length&&i.target===1&&!i.routine){
+      lines.forEach(t=>S.subs.push({id:uid(),parent:i.id,title:t,status:'open'}));
+      recalcParent(i);U.open['sub|'+i.id]=true;save();
+    }
+  },
+  dropitem:b=>{const id=b.dataset.id;S.subs.forEach(x=>{if(x.parent===id&&x.status==='open')x.status='dropped';});_dropitem(b);},
+  delitem:b=>{const id=b.dataset.id;S.subs=S.subs.filter(x=>x.parent!==id);_delitem(b);}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.matches('input[data-subof]')){A.addsub({dataset:{id:e.target.dataset.subof}});render();}
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b||dragging)return;

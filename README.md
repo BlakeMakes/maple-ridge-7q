@@ -30,7 +30,7 @@ Save `2027-plan-import.json` to your phone, then in the app: More > Import data 
 It loads the goals, groups, counts, dated tasks, routines, category tiers and your year notes. Importing replaces whatever is in the app, so do it before you start entering real data (or export a backup first).
 
 ## Back up
-More > Export backup. On Android it opens the share sheet, so you can send the file straight to Google Drive. The app nags you after 7 days without a backup.
+More > Export backup (or the Back up button on the banner) opens a small sheet with three choices: Share or save to Drive, Download file, or Copy to clipboard. Each one tells you what happened. The app nags you after 7 days without a backup.
 Your data lives in the app's storage on this phone only. Clearing Chrome's site data for this site, or uninstalling Chrome, deletes it.
 
 ## Updating
