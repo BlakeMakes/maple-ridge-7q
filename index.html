@@ -173,6 +173,14 @@ textarea.tall{min-height:170px}
 .subitem .chk{width:20px;height:20px;border-radius:6px}
 .subitem .chk.on::after{left:5px;top:1px;width:5px;height:10px}
 .subitem.done .ititle{color:var(--muted);text-decoration:line-through}
+.subitem .grip{width:16px;height:26px;font-size:13px}
+.subitem .sun{width:28px;height:28px;font-size:14px}
+.doneList{opacity:.85}
+.gbars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;height:64px;margin:8px 0 2px}
+.gcol{display:flex;flex-direction:column-reverse;background:var(--bg);border-radius:4px;overflow:hidden}
+.gp{display:block;background:var(--accent)}
+.ga{display:block;background:var(--warn)}
+.glab{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;font-size:11px;color:var(--muted);text-align:center}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -264,10 +272,10 @@ const todayStr=()=>ymd(new Date());
 /* ---------- state ---------- */
 let S=null;           // persisted data
 const U={level:'week',key:keyOf('week',new Date()),day:todayStr(),open:{},showAll:{}};
-const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{},subs:[]});
+const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{},subs:[],shop:[],locks:{}});
 function normalize(o){
   const s=Object.assign(emptyState(),o||{});
-  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};s.subs=s.subs||[];
+  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};s.subs=s.subs||[];s.shop=s.shop||[];s.locks=s.locks||{};
   s.goals.forEach(g=>{g.details=g.details||'';g.group=g.group||'';if(g.measure===undefined)g.measure=null;});
   s.items.forEach(i=>{i.details=i.details||'';i.due=i.due||'';});
   s.routines.forEach(r=>{if(r.weekday===undefined)r.weekday=null;r.start=r.start||'';r.end=r.end||'';r.minHits=r.minHits||0;});
@@ -374,7 +382,7 @@ function ensureRoutines(level,key){
     if(r.end&&R[0]>r.end)return;
     if(S.items.some(i=>i.routine===r.id&&i.level===level&&i.period===key))return;
     const day=(level==='week'&&r.weekday!=null)?ymd(addDays(parse(key),r.weekday)):null;
-    S.items.push({id:uid(),level,period:key,cat:r.cat,title:r.title,details:'',due:'',target:r.target||1,count:0,goal:null,day,status:'open',routine:r.id,carried:0});
+    S.items.push({id:uid(),level,period:key,cat:r.cat,title:r.title,details:'',due:'',target:r.target||1,count:0,goal:null,day,status:'open',routine:r.id,carried:0,joined:level==='week'?parse(key).toISOString():''});
   });
 }
 function bump(i,delta){
@@ -388,6 +396,7 @@ let dragging=false;
 function render(){
   const y=window.scrollY;
   ensureRoutines(U.level,U.key);
+  rollDays();
   paintHeader();paintTabs();
   document.getElementById('app').innerHTML=U.level==='week'?weekView():upperView();
   window.scrollTo(0,y);
@@ -403,7 +412,7 @@ function paintHeader(){
     const t=todayStr();
     strip='<div class="strip">'+DOW.map((n,i)=>{
       const d=ymd(addDays(parse(U.key),i));
-      const c=S.items.filter(it=>it.level==='week'&&it.period===U.key&&it.day===d&&live(it)).length;
+      const c=dayCount(d);
       return `<button class="day ${d===t?'today':''} ${d===U.day?'sel':''}" data-act="selday" data-day="${d}" data-drop="${d}" aria-label="${n} ${parse(d).getDate()}"><span>${n}</span><b>${parse(d).getDate()}</b><i>${c?c+(c===1?' task':' tasks'):''}</i></button>`;
     }).join('')+'</div>';
   }
@@ -421,14 +430,18 @@ function paintHeader(){
     <div class="status" id="status"></div>${strip}`;
 }
 
+const rollChip=x=>x.rolledFrom?`<span class="chip warn">rolled from ${DOW[(parse(x.rolledFrom).getDay()+6)%7]}${x.rolled>1?' · '+x.rolled+'×':''}</span>`:'';
+const weekCut=wk=>S.locks[wk]||parse(ymd(addDays(parse(wk),1))).toISOString();
 function chipsFor(i){
   const out=[];
   if(i.routine)out.push('<span class="chip mute">↻ routine</span>');
   const g=i.goal&&goalById(i.goal);
   if(g)out.push(`<span class="chip">${esc(g.title)}</span>`);
   if(i.level==='week'&&i.day)out.push(`<span class="chip mute">${DOW[(parse(i.day).getDay()+6)%7]} ${parse(i.day).getDate()}</span>`);
+  if(i.rolledFrom)out.push(rollChip(i));
   if(i.due&&!i.routine){const over=i.due<todayStr()&&i.status==='open';out.push(`<span class="chip ${over?'warn':'mute'}">${over?'overdue ':'due '}${fmtShort(parse(i.due))}</span>`);}
   if(i.origin)out.push(`<span class="chip mute">from ${esc(i.origin)}</span>`);
+  if(i.level==='week'&&!i.routine&&i.joined&&i.joined>weekCut(i.period))out.push(`<span class="chip mute">added ${DOW[(new Date(i.joined).getDay()+6)%7]}</span>`);
   if(i.carried>=1)out.push(`<span class="chip ${i.carried>=3?'warn':'mute'}">carried ${i.carried}×</span>`);
   return out.length?`<div class="chips">${out.join('')}</div>`:'';
 }
@@ -449,18 +462,103 @@ function recalcParent(p){
   const all=subs.every(x=>x.status==='done');
   p.status=all?'done':'open';p.count=all?p.target:0;
 }
+function subRowNested(x){
+  const done=x.status==='done';
+  return `<div class="subitem ${done?'done':''}"><button class="grip" data-grip="${x.id}" aria-label="Drag onto a day">⋮⋮</button><button class="chk ${done?'on':''}" data-act="subdone" data-id="${x.id}" aria-label="${done?'Mark subtask not done':'Mark subtask done'}"></button><div style="flex:1;min-width:0"><button class="ititle" data-act="editsub" data-id="${x.id}">${esc(x.title)}</button>${x.day||x.rolledFrom?`<div class="chips">${x.day?`<span class="chip mute">${DOW[(parse(x.day).getDay()+6)%7]} ${parse(x.day).getDate()}</span>`:''}${rollChip(x)}</div>`:''}</div><button class="sun ${x.day&&x.day===U.day?'on':''}" data-act="subsun" data-id="${x.id}" aria-label="${x.day===U.day?'Unschedule subtask':'Schedule subtask on selected day'}">☀</button></div>`;
+}
+function subStandalone(x){
+  const p=itemById(x.parent),done=x.status==='done';
+  return `<div class="item ${done?'done':''}"><button class="grip" data-grip="${x.id}" aria-label="Drag onto a day">⋮⋮</button><button class="chk ${done?'on':''}" data-act="subdone" data-id="${x.id}" aria-label="${done?'Mark subtask not done':'Mark subtask done'}"></button><div style="flex:1;min-width:0"><button class="ititle" data-act="editsub" data-id="${x.id}">${esc(x.title)}</button><div class="chips"><span class="chip mute">↳ ${esc(p?p.title:'task')}</span>${rollChip(x)}</div></div><button class="sun on" data-act="subsun" data-id="${x.id}" aria-label="Unschedule subtask">☀</button></div>`;
+}
 function subBlock(i){
   const subs=liveSubs(i.id);
   if(!subs.length)return '';
   const open=!!U.open['sub|'+i.id],d=subs.filter(x=>x.status==='done').length;
   let h=`<button class="subtoggle" data-act="subexp" data-id="${i.id}" aria-expanded="${open}">${open?'▾':'▸'} ${d}/${subs.length} subtasks</button>`;
-  if(open)h+=`<div class="subs">${subs.map(x=>`<div class="subitem ${x.status==='done'?'done':''}"><button class="chk ${x.status==='done'?'on':''}" data-act="subdone" data-id="${x.id}" aria-label="${x.status==='done'?'Mark subtask not done':'Mark subtask done'}"></button><button class="ititle" data-act="editsub" data-id="${x.id}">${esc(x.title)}</button></div>`).join('')}<div class="add"><input type="text" id="sub-${i.id}" data-subof="${i.id}" placeholder="Add a subtask" maxlength="140"><button class="btn ghost sm" data-act="addsub" data-id="${i.id}">Add</button></div></div>`;
+  if(open)h+=`<div class="subs">${subs.map(subRowNested).join('')}<div class="add"><input type="text" id="sub-${i.id}" data-subof="${i.id}" placeholder="Add a subtask" maxlength="140"><button class="btn ghost sm" data-act="addsub" data-id="${i.id}">Add</button></div></div>`;
   return h;
 }
 function editSubSheet(id){
   const x=S.subs.find(y=>y.id===id);if(!x)return;
+  const p=itemById(x.parent),wk=p&&p.level==='week'?p.period:null;
+  const days=wk?DOW.map((n,k)=>{const d=ymd(addDays(parse(wk),k));return `<option value="${d}" ${x.day===d?'selected':''}>${n} ${parse(d).getDate()}</option>`;}).join(''):'';
   openSheet(`<h3>Edit subtask</h3><label class="field">Title<input type="text" id="s-title" value="${esc(x.title)}" maxlength="140"></label>
+    ${wk?`<label class="field">Scheduled day<select id="s-day"><option value="">Not scheduled</option>${days}</select></label>`:''}
     <div class="btnrow"><button class="btn" data-act="savesub" data-id="${id}">Save</button><button class="btn danger" data-act="delsub" data-id="${id}">Delete</button><button class="btn ghost" data-act="closesheet">Cancel</button></div>`);
+}
+function rollDays(){
+  const t=todayStr(),wk=keyOf('week',new Date()),wr=range('week',wk);
+  let changed=false;
+  const roll=x=>{if(x.day&&x.day<t&&x.day>=wr[0]){x.rolledFrom=x.rolledFrom||x.day;x.rolled=(x.rolled||0)+1;x.day=t;changed=true;}};
+  S.items.forEach(i=>{if(i.level==='week'&&i.period===wk&&i.status==='open'&&!i.routine)roll(i);});
+  S.subs.forEach(x=>{const p=itemById(x.parent);if(x.status==='open'&&x.day&&p&&p.level==='week'&&p.period===wk&&p.status==='open')roll(x);});
+  if(changed)save();
+}
+function dayEntries(wk,d){
+  const items=S.items.filter(i=>i.level==='week'&&i.period===wk&&i.day===d&&live(i));
+  const subs=S.subs.filter(x=>x.day===d&&(x.status==='open'||x.status==='done')).filter(x=>{const p=itemById(x.parent);return p&&p.level==='week'&&p.period===wk&&live(p)&&p.day!==d;});
+  return {items,subs};
+}
+function dayCount(d){const E=dayEntries(U.key,d);return E.items.filter(i=>!isDone(i)).length+E.subs.filter(x=>x.status!=='done').length;}
+function doneBlock(k,n,rows){
+  if(!n)return '';
+  const open=!!U.open[k];
+  return `<button class="subtoggle" data-act="rv" data-k="${k}" aria-expanded="${open}">${open?'▾':'▸'} Completed (${n})</button>${open?`<div class="doneList">${rows}</div>`:''}`;
+}
+function weekGrowth(wk){
+  const cut=weekCut(wk);
+  const its=S.items.filter(i=>i.level==='week'&&i.period===wk&&!i.routine&&i.status!=='carried');
+  const pl=its.filter(i=>!i.joined||i.joined<=cut),ad=its.filter(i=>i.joined&&i.joined>cut);
+  const ids=its.map(i=>i.id);
+  const subsAdded=S.subs.filter(x=>x.created&&x.created>cut&&ids.indexOf(x.parent)>=0).length;
+  const days=[];
+  for(let k=0;k<7;k++){const d=ymd(addDays(parse(wk),k));days.push({d,planned:pl.length,added:ad.filter(i=>ymd(new Date(i.joined))<=d).length});}
+  return {cut,locked:!!S.locks[wk],pl,ad,days,subsAdded};
+}
+function planCard(wk){
+  if(wk!==keyOf('week',new Date()))return '';
+  const g=weekGrowth(wk);
+  if(!g.locked)return `<div class="banner info"><span>Plan the week, then lock the plan. Tasks added after that show up as growth in your review.</span><button data-act="lockplan">Lock plan</button></div>`;
+  const when=new Date(g.cut).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'});
+  return `<div class="banner info"><span>Plan locked ${when}: ${g.pl.length} task${g.pl.length===1?'':'s'}, ${g.ad.length} added since.</span><button data-act="lockplan">Re-lock</button></div>`;
+}
+function growthBlock(L,K){
+  if(L==='week'){
+    const g=weekGrowth(K);
+    if(!g.pl.length&&!g.ad.length)return '';
+    const pct=g.pl.length?Math.round(g.ad.length/g.pl.length*100):null;
+    const dp=g.pl.filter(isDone).length,da=g.ad.filter(isDone).length,drop=g.pl.concat(g.ad).filter(i=>i.status==='dropped').length;
+    const max=Math.max(1,g.pl.length+g.ad.length),cur=K===keyOf('week',new Date()),t=todayStr();
+    const bars=g.days.map(d=>(cur&&d.d>t)?'<div class="gcol"></div>':`<div class="gcol"><i class="gp" style="height:${Math.round(d.planned/max*100)}%"></i><i class="ga" style="height:${Math.round(d.added/max*100)}%"></i></div>`).join('');
+    const cutTxt=g.locked?'Plan locked '+new Date(g.cut).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'})+'.':'Plan not locked, so the cutoff is the end of Monday.';
+    return `<div class="subhead">Plan vs. reality</div>
+      <div class="sub" style="color:var(--ink)">Planned ${g.pl.length} · added ${g.ad.length}${pct!==null?' ('+(pct>0?'+':'')+pct+'%)':''}. Planned tasks done: ${dp} of ${g.pl.length}. Added tasks done: ${da} of ${g.ad.length}.${drop?' Dropped: '+drop+'.':''}${g.subsAdded?' Subtasks added mid-week: '+g.subsAdded+'.':''}</div>
+      <div class="gbars" aria-hidden="true">${bars}</div><div class="glab">${DOW.map(d=>`<span>${d[0]}</span>`).join('')}</div>
+      <div class="sub" style="margin-top:4px">Accent is planned, amber is added. ${cutTxt} Routines are not counted.</div>`;
+  }
+  const keys=keysWithin('week',L,K,{start:'',end:''});
+  let P=0,A2=0;keys.forEach(k=>{const g=weekGrowth(k);P+=g.pl.length;A2+=g.ad.length;});
+  if(!P&&!A2)return '';
+  return `<div class="subhead">Plan vs. reality</div><div class="sub" style="color:var(--ink)">Across ${keys.length} week${keys.length===1?'':'s'}: ${P} task${P===1?'':'s'} planned up front, ${A2} added mid-week${P?' (+'+Math.round(A2/P*100)+'% on average)':''}.</div>`;
+}
+function shopCard(){
+  if(U.key<keyOf('week',new Date()))return '';
+  const open=S.shop.filter(x=>x.status==='open'),done=S.shop.filter(x=>x.status==='done');
+  const isOpen='shopc' in U.open?U.open.shopc:open.length>0;
+  const row=x=>`<div class="item ${x.status==='done'?'done':''}"><button class="chk ${x.status==='done'?'on':''}" data-act="shoptoggle" data-id="${x.id}" aria-label="${x.status==='done'?'Put back on the list':'Mark bought'}"></button><div style="flex:1;min-width:0"><button class="ititle" data-act="shopedit" data-id="${x.id}">${esc(x.title)}</button>${x.note?`<div class="sub">${esc(x.note)}</div>`:''}</div></div>`;
+  let inner=open.length?open.map(row).join(''):'<div class="empty">Nothing on the list.</div>';
+  inner+=`<div class="add"><input type="text" id="shop-add" data-shop="1" placeholder="Add to the shopping list" maxlength="100"><button class="btn sm" data-act="shopadd">Add</button></div>`;
+  if(done.length){
+    const dk='shopd';
+    inner+=doneBlock(dk,done.length,done.map(row).join('')+`<button class="pill" data-act="shopclear" style="margin-top:6px">Clear bought items</button>`);
+  }
+  return `<section class="card ${isOpen?'open':''}"><button class="h" data-act="cat" data-k="shopc" aria-expanded="${isOpen}"><span class="dot" style="background:var(--muted)"></span><span class="name">Shopping</span><span class="meta">${open.length?open.length+' to buy':'+ Add'}</span><span class="caret">›</span></button><div class="body">${inner}</div></section>`;
+}
+function shopSheet(id){
+  const x=S.shop.find(y=>y.id===id);if(!x)return;
+  openSheet(`<h3>Edit item</h3><label class="field">Item<input type="text" id="sh-title" value="${esc(x.title)}" maxlength="100"></label>
+    <label class="field">Note (store, quantity, brand)<input type="text" id="sh-note" value="${esc(x.note||'')}" maxlength="100"></label>
+    <div class="btnrow"><button class="btn" data-act="shopsave" data-id="${id}">Save</button><button class="btn danger" data-act="shopdel" data-id="${id}">Delete</button><button class="btn ghost" data-act="closesheet">Cancel</button></div>`);
 }
 function goalRow(g){
   const p=goalProgress(g),pg=g.parent&&goalById(g.parent),m=g.measure,act=g.status==='active'||g.status==='done';
@@ -549,10 +647,14 @@ function weekView(){
     const n=S.items.filter(i=>i.level==='week'&&i.period===shift('week',wk,-1)&&i.status==='open'&&!i.routine).length;
     if(n)html+=`<div class="banner"><span>${n} unfinished from last week</span><button data-act="carry">Review</button></div>`;
   }
-  const dayItems=S.items.filter(i=>i.level==='week'&&i.period===wk&&i.day===U.day&&live(i));
-  const dd=parse(U.day);
-  html+=`<section class="card open" data-drop="${U.day}"><div class="daypanel"><div class="dayhead"><h2>${U.day===todayStr()?'Today':DOW[(dd.getDay()+6)%7]}, ${fmtShort(dd)}</h2><span>${dayItems.filter(isDone).length} of ${dayItems.length} done</span></div>
-    ${dayItems.length?dayItems.map(i=>itemRow(i)).join(''):'<div class="empty">Nothing scheduled. Drag a task by its handle onto a day above, or tap its ☀ to put it here.</div>'}</div></section>`;
+  html+=planCard(wk);
+  const E=dayEntries(wk,U.day),dd=parse(U.day),isD=x=>x.status==='done';
+  const total=E.items.length+E.subs.length,nDone=E.items.filter(isDone).length+E.subs.filter(isD).length;
+  const openRows=E.items.filter(i=>!isDone(i)).map(i=>itemRow(i)).join('')+E.subs.filter(x=>!isD(x)).map(subStandalone).join('');
+  const doneRows=E.items.filter(isDone).map(i=>itemRow(i)).join('')+E.subs.filter(isD).map(subStandalone).join('');
+  html+=`<section class="card open" data-drop="${U.day}"><div class="daypanel"><div class="dayhead"><h2>${U.day===todayStr()?'Today':DOW[(dd.getDay()+6)%7]}, ${fmtShort(dd)}</h2><span>${nDone} of ${total} done</span></div>
+    ${openRows||(total?'<div class="empty">All done for this day.</div>':'<div class="empty">Nothing scheduled. Drag a task by its handle onto a day above, or tap its ☀ to put it here.</div>')}
+    ${doneBlock('dd|'+wk+'|'+U.day,nDone,doneRows)}</div></section>`;
   html+=comingDueBlock(wk);
   html+=eventsBlock('week',wk);
   html+=notesBlock('week',wk);
@@ -560,11 +662,14 @@ function weekView(){
   const mk=upKey('week',wk);
   sortedCats().forEach(cat=>{
     const idx=CATS.indexOf(cat);
-    const its=S.items.filter(i=>i.level==='week'&&i.period===wk&&i.cat===cat&&live(i)).sort((a,b)=>(isDone(a)-isDone(b)));
+    const all=S.items.filter(i=>i.level==='week'&&i.period===wk&&i.cat===cat&&live(i));
+    const openIts=all.filter(i=>!isDone(i)),doneIts=all.filter(isDone);
     const opts=goalsFor('month',mk,cat).filter(g=>g.status==='active');
     const form=`<div class="add"><input type="text" id="add-${cat}" data-cat="${cat}" placeholder="Add a ${cat.toLowerCase()} task" maxlength="160">${opts.length?`<select id="goal-${cat}" aria-label="Align to a monthly goal"><option value="">No goal</option>${opts.map(g=>`<option value="${g.id}">${esc(g.title)}</option>`).join('')}</select>`:''}<button class="btn sm" data-act="additem" data-cat="${cat}">Add</button></div>`;
-    html+=catCard(cat,idx,(its.length?its.map(i=>itemRow(i)).join(''):'')+form,its.length,its.length?`${its.filter(isDone).length}/${its.length}`:'+ Add');
+    const inner=openIts.map(i=>itemRow(i)).join('')+doneBlock('dc|'+wk+'|'+cat,doneIts.length,doneIts.map(i=>itemRow(i)).join(''))+form;
+    html+=catCard(cat,idx,inner,openIts.length,all.length?`${doneIts.length}/${all.length}`:'+ Add');
   });
+  html+=shopCard();
   html+=reviewBlock('week',wk);
   return html;
 }
@@ -658,6 +763,7 @@ function reviewBlock(L,K){
     <div class="big">${tot.done} of ${tot.total} done · ${pct}%</div>
     <div class="sub">${goals.length?gdone+' of '+goals.length+' goals complete · ':''}${tot.carried} carried over · ${tot.dropped} dropped</div>
     <div style="margin-top:10px">`+CATS.filter(c=>per[c].total).map(c=>`<div class="catrow"><span>${c}</span><div class="bar"><i style="width:${per[c].total?Math.round(per[c].done/per[c].total*100):0}%"></i></div><span>${per[c].done}/${per[c].total}</span></div>`).join('')+`</div>`;
+  h+=growthBlock(L,K);
   if(rs.length)h+=`<div class="subhead">Routines (periods hit)</div>`+rs.map(x=>`<div class="sub" style="color:var(--ink);margin-top:6px">${esc(x.r.title)}<br><span class="sub">${x.hits} of ${x.total} ${x.r.level}s${L==='year'&&x.r.minHits?' · aim '+x.r.minHits+'+':''}</span></div><div class="bar"><i style="width:${Math.round(x.hits/x.total*100)}%"></i></div>`).join('');
   if(low.length)h+=`<details><summary>Reflections from ${DOWN[L]}s <span class="sub">${low.length}</span></summary>${low.map(x=>`<div class="sub" style="margin-top:8px"><b>${esc(x.label)}</b></div><div class="fromlow">${esc(x.txt)}</div>`).join('')}</details>`;
   h+=`<div class="subhead">Overall</div><textarea data-refl="${L}|${K}|__all" placeholder="How did this ${L} go?">${esc(r.all||'')}</textarea><div class="subhead">By category</div>`;
@@ -755,8 +861,8 @@ function carryOne(id,how){
     if(how==='carry'){
       i.status='carried';
       const nid=uid();
-      S.items.push(Object.assign({},i,{id:nid,period:U.key,day:null,status:'open',count:0,carried:(i.carried||0)+1}));
-      S.subs.filter(x=>x.parent===id&&x.status==='open').forEach(x=>{x.status='carried';S.subs.push({id:uid(),parent:nid,title:x.title,status:'open'});});
+      S.items.push(Object.assign({},i,{id:nid,period:U.key,day:null,status:'open',count:0,carried:(i.carried||0)+1,joined:parse(U.key).toISOString(),rolled:0,rolledFrom:''}));
+      S.subs.filter(x=>x.parent===id&&x.status==='open').forEach(x=>{x.status='carried';S.subs.push({id:uid(),parent:nid,title:x.title,status:'open',day:null,created:parse(U.key).toISOString()});});
     }else{
       i.status='dropped';
       S.subs.forEach(x=>{if(x.parent===id&&x.status==='open')x.status='dropped';});
@@ -934,7 +1040,7 @@ Object.assign(A,{
   additem:b=>{
     const cat=b.dataset.cat,inp=document.getElementById('add-'+cat),sel=document.getElementById('goal-'+cat);
     const t=inp.value.trim();if(!t)return;
-    S.items.push({id:uid(),level:'week',period:U.key,cat,title:t,details:'',due:'',target:1,count:0,goal:sel&&sel.value?sel.value:null,day:null,status:'open',routine:null,carried:0});
+    S.items.push({id:uid(),level:'week',period:U.key,cat,title:t,details:'',due:'',target:1,count:0,goal:sel&&sel.value?sel.value:null,day:null,status:'open',routine:null,carried:0,joined:new Date().toISOString()});
     U.open[U.level+'|'+U.key+'|'+cat]=true;save();
   },
   addgoal:b=>{
@@ -951,7 +1057,7 @@ Object.assign(A,{
   },
   pull:b=>{
     const i=itemById(b.dataset.id);if(!i)return;
-    i.origin=label(i.level,i.period);i.level='week';i.period=U.key;
+    i.origin=label(i.level,i.period);i.level='week';i.period=U.key;i.joined=new Date().toISOString();
     const wr=range('week',U.key);
     i.day=(i.due&&i.due>=wr[0]&&i.due<=wr[1])?i.due:null;
     save();
@@ -967,7 +1073,7 @@ Object.assign(A,{
     const tg=Math.max(1,Math.min(31,parseInt(gv('e-target'),10)||1));
     i.target=tg;i.count=Math.min(i.count,tg);
     if(i.status!=='dropped')i.status=((tg>1&&i.count>=tg)||(tg===1&&i.status==='done'))?'done':'open';
-    if(sc&&sc.value){i.origin=label(i.level,i.period);i.level='week';i.period=keyOf('week',parse(sc.value));i.day=sc.value;}
+    if(sc&&sc.value){i.origin=label(i.level,i.period);i.level='week';i.period=keyOf('week',parse(sc.value));i.day=sc.value;i.joined=new Date().toISOString();}
     save();closeSheet();
   },
   savegoal:b=>{
@@ -1060,7 +1166,7 @@ Object.assign(A,{
   addsub:b=>{
     const pid=b.dataset.id,inp=document.getElementById('sub-'+pid);if(!inp)return;
     const t=inp.value.trim();if(!t)return;
-    S.subs.push({id:uid(),parent:pid,title:t,status:'open'});
+    S.subs.push({id:uid(),parent:pid,title:t,status:'open',day:null,created:new Date().toISOString()});
     const p=itemById(pid);if(p)recalcParent(p);
     U.open['sub|'+pid]=true;save();
   },
@@ -1072,7 +1178,7 @@ Object.assign(A,{
     const lines=gv('e-subs').split('\n').map(x=>x.trim()).filter(Boolean);
     _saveitem(b);
     if(i&&lines.length&&i.target===1&&!i.routine){
-      lines.forEach(t=>S.subs.push({id:uid(),parent:i.id,title:t,status:'open'}));
+      lines.forEach(t=>S.subs.push({id:uid(),parent:i.id,title:t,status:'open',day:null,created:new Date().toISOString()}));
       recalcParent(i);U.open['sub|'+i.id]=true;save();
     }
   },
@@ -1081,6 +1187,32 @@ Object.assign(A,{
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.matches('input[data-subof]')){A.addsub({dataset:{id:e.target.dataset.subof}});render();}
+});
+
+Object.assign(A,{
+  lockplan:()=>{S.locks[U.key]=new Date().toISOString();save();},
+  subsun:b=>{const x=S.subs.find(y=>y.id===b.dataset.id);if(!x)return;x.day=x.day===U.day?null:U.day;if(!x.day){x.rolledFrom='';x.rolled=0;}save();},
+  savesub:b=>{
+    const x=S.subs.find(y=>y.id===b.dataset.id);if(!x)return;
+    const t=gv('s-title').trim();if(t)x.title=t;
+    const d=document.getElementById('s-day');if(d)x.day=d.value||null;
+    save();closeSheet();
+  },
+  shopadd:()=>{const inp=document.getElementById('shop-add');if(!inp)return;const t=inp.value.trim();if(!t)return;S.shop.push({id:uid(),title:t,note:'',status:'open',added:new Date().toISOString(),done:''});U.open.shopc=true;save();},
+  shoptoggle:b=>{const x=S.shop.find(y=>y.id===b.dataset.id);if(!x)return;x.status=x.status==='done'?'open':'done';x.done=x.status==='done'?new Date().toISOString():'';save();},
+  shopedit:b=>{shopSheet(b.dataset.id);return 'keep';},
+  shopsave:b=>{const x=S.shop.find(y=>y.id===b.dataset.id);if(!x)return;const t=gv('sh-title').trim();if(t)x.title=t;x.note=gv('sh-note').trim();save();closeSheet();},
+  shopdel:b=>{S.shop=S.shop.filter(y=>y.id!==b.dataset.id);save();closeSheet();},
+  shopclear:()=>{S.shop=S.shop.filter(x=>x.status!=='done');U.open.shopd=false;save();}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.matches('input[data-shop]')){A.shopadd();render();}
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!S)return;
+  const t=todayStr();
+  if(U.lastToday!==t){U.lastToday=t;if(U.level==='week'&&U.key===keyOf('week',new Date()))U.day=t;}
+  render();
 });
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b||dragging)return;
@@ -1115,7 +1247,7 @@ let drag=null;
 document.addEventListener('pointerdown',e=>{
   const g=e.target.closest('[data-grip]');if(!g)return;
   e.preventDefault();
-  const it=itemById(g.dataset.grip);if(!it)return;
+  const it=itemById(g.dataset.grip)||S.subs.find(x=>x.id===g.dataset.grip);if(!it)return;
   const ghost=document.createElement('div');ghost.className='dragghost';ghost.textContent=it.title;document.body.appendChild(ghost);
   drag={id:it.id,ghost,over:null};dragging=true;document.body.classList.add('dragging');
   try{g.setPointerCapture(e.pointerId);}catch(_){}
@@ -1135,7 +1267,7 @@ function endDrag(cancel){
   const t=drag.over,id=drag.id;
   if(drag.over)drag.over.classList.remove('hot');
   drag.ghost.remove();document.body.classList.remove('dragging');drag=null;
-  if(!cancel&&t){const it=itemById(id),v=t.dataset.drop;if(it){it.day=v==='none'?null:v;if(v!=='none')U.day=v;save();}}
+  if(!cancel&&t){const it=itemById(id)||S.subs.find(x=>x.id===id),v=t.dataset.drop;if(it){it.day=v==='none'?null:v;if(v!=='none')U.day=v;save();}}
   setTimeout(()=>{dragging=false;},0);
   render();
 }
