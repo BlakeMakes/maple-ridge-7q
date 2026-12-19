@@ -51,6 +51,7 @@ textarea{width:100%;resize:vertical;min-height:72px}
 .ptitle h1{margin:0;font-family:var(--display);font-size:20px;line-height:1.15;text-wrap:balance}
 .tools{display:flex;gap:4px;align-items:center}
 .pill{font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:99px;background:var(--surface)}
+.pill.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .status{font-size:11px;color:var(--muted);text-align:center;padding-bottom:4px;min-height:18px}
 .strip{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;padding:0 0 10px}
 .day{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:12px;color:var(--muted)}
@@ -272,10 +273,10 @@ const todayStr=()=>ymd(new Date());
 /* ---------- state ---------- */
 let S=null;           // persisted data
 const U={level:'week',key:keyOf('week',new Date()),day:todayStr(),open:{},showAll:{}};
-const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{},subs:[],shop:[],locks:{}});
+const emptyState=()=>({v:2,goals:[],items:[],routines:[],events:[],refl:{},sample:false,lastBackup:null,tiers:{},notes:{},subs:[],shop:[],media:[],locks:{}});
 function normalize(o){
   const s=Object.assign(emptyState(),o||{});
-  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};s.subs=s.subs||[];s.shop=s.shop||[];s.locks=s.locks||{};
+  s.tiers=s.tiers||{};s.notes=s.notes||{};s.refl=s.refl||{};s.subs=s.subs||[];s.shop=s.shop||[];s.media=s.media||[];s.locks=s.locks||{};
   s.goals.forEach(g=>{g.details=g.details||'';g.group=g.group||'';if(g.measure===undefined)g.measure=null;});
   s.items.forEach(i=>{i.details=i.details||'';i.due=i.due||'';});
   s.routines.forEach(r=>{if(r.weekday===undefined)r.weekday=null;r.start=r.start||'';r.end=r.end||'';r.minHits=r.minHits||0;});
@@ -554,6 +555,29 @@ function shopCard(){
   }
   return `<section class="card ${isOpen?'open':''}"><button class="h" data-act="cat" data-k="shopc" aria-expanded="${isOpen}"><span class="dot" style="background:var(--muted)"></span><span class="name">Shopping</span><span class="meta">${open.length?open.length+' to buy':'+ Add'}</span><span class="caret">›</span></button><div class="body">${inner}</div></section>`;
 }
+const MK={read:['Read','📖'],listen:['Listen','🎧'],watch:['Watch','🎬']};
+function mediaCard(){
+  if(U.key<keyOf('week',new Date()))return '';
+  const f=U.mediaK||'all',sel=U.mediaAdd||'read';
+  const vis=x=>f==='all'||x.kind===f;
+  const open=S.media.filter(x=>x.status==='open'),shown=open.filter(vis),done=S.media.filter(x=>x.status==='done'&&vis(x));
+  const isOpen='mediac' in U.open?U.open.mediac:open.length>0;
+  const row=x=>`<div class="item ${x.status==='done'?'done':''}"><button class="chk ${x.status==='done'?'on':''}" data-act="mediatoggle" data-id="${x.id}" aria-label="${x.status==='done'?'Put back on the list':'Mark finished'}"></button><div style="flex:1;min-width:0"><button class="ititle" data-act="mediaedit" data-id="${x.id}">${esc(x.title)}</button><div class="chips"><span class="chip mute">${MK[x.kind][1]} ${MK[x.kind][0]}</span></div>${x.note?`<div class="sub">${esc(x.note)}</div>`:''}</div></div>`;
+  const cnt=k=>open.filter(x=>k==='all'||x.kind===k).length;
+  const pills=['all','read','listen','watch'].map(k=>`<button class="pill ${f===k?'on':''}" data-act="mediafilter" data-k="${k}" aria-pressed="${f===k}">${k==='all'?'All':MK[k][0]} ${cnt(k)}</button>`).join('');
+  let inner=`<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${pills}</div>`;
+  inner+=shown.length?shown.map(row).join(''):'<div class="empty">Nothing queued.</div>';
+  inner+=`<div class="add"><input type="text" id="media-add" data-media="1" placeholder="Add a book, podcast, show" maxlength="120"><select id="media-kind" aria-label="Type">${Object.keys(MK).map(k=>`<option value="${k}" ${sel===k?'selected':''}>${MK[k][0]}</option>`).join('')}</select><button class="btn sm" data-act="mediaadd">Add</button></div>`;
+  if(done.length)inner+=doneBlock('mediad',done.length,done.map(row).join('')+`<button class="pill" data-act="mediaclear" style="margin-top:6px">Clear finished</button>`);
+  return `<section class="card ${isOpen?'open':''}"><button class="h" data-act="cat" data-k="mediac" aria-expanded="${isOpen}"><span class="dot" style="background:var(--muted)"></span><span class="name">Read / Listen / Watch</span><span class="meta">${open.length?open.length+' queued':'+ Add'}</span><span class="caret">›</span></button><div class="body">${inner}</div></section>`;
+}
+function mediaSheet(id){
+  const x=S.media.find(y=>y.id===id);if(!x)return;
+  openSheet(`<h3>Edit item</h3><label class="field">Title<input type="text" id="md-title" value="${esc(x.title)}" maxlength="120"></label>
+    <label class="field">Type<select id="md-kind">${Object.keys(MK).map(k=>`<option value="${k}" ${x.kind===k?'selected':''}>${MK[k][0]}</option>`).join('')}</select></label>
+    <label class="field">Note (author, where, why)<input type="text" id="md-note" value="${esc(x.note||'')}" maxlength="120"></label>
+    <div class="btnrow"><button class="btn" data-act="mediasave" data-id="${id}">Save</button><button class="btn danger" data-act="mediadel" data-id="${id}">Delete</button><button class="btn ghost" data-act="closesheet">Cancel</button></div>`);
+}
 function shopSheet(id){
   const x=S.shop.find(y=>y.id===id);if(!x)return;
   openSheet(`<h3>Edit item</h3><label class="field">Item<input type="text" id="sh-title" value="${esc(x.title)}" maxlength="100"></label>
@@ -670,6 +694,7 @@ function weekView(){
     html+=catCard(cat,idx,inner,openIts.length,all.length?`${doneIts.length}/${all.length}`:'+ Add');
   });
   html+=shopCard();
+  html+=mediaCard();
   html+=reviewBlock('week',wk);
   return html;
 }
@@ -1203,10 +1228,18 @@ Object.assign(A,{
   shopedit:b=>{shopSheet(b.dataset.id);return 'keep';},
   shopsave:b=>{const x=S.shop.find(y=>y.id===b.dataset.id);if(!x)return;const t=gv('sh-title').trim();if(t)x.title=t;x.note=gv('sh-note').trim();save();closeSheet();},
   shopdel:b=>{S.shop=S.shop.filter(y=>y.id!==b.dataset.id);save();closeSheet();},
-  shopclear:()=>{S.shop=S.shop.filter(x=>x.status!=='done');U.open.shopd=false;save();}
+  shopclear:()=>{S.shop=S.shop.filter(x=>x.status!=='done');U.open.shopd=false;save();},
+  mediaadd:()=>{const inp=document.getElementById('media-add');if(!inp)return;const t=inp.value.trim();if(!t)return;const k=document.getElementById('media-kind');const kind=k&&MK[k.value]?k.value:'read';U.mediaAdd=kind;S.media.push({id:uid(),title:t,note:'',kind,status:'open',added:new Date().toISOString(),done:''});U.open.mediac=true;save();},
+  mediatoggle:b=>{const x=S.media.find(y=>y.id===b.dataset.id);if(!x)return;x.status=x.status==='done'?'open':'done';x.done=x.status==='done'?new Date().toISOString():'';save();},
+  mediafilter:b=>{U.mediaK=b.dataset.k;},
+  mediaedit:b=>{mediaSheet(b.dataset.id);return 'keep';},
+  mediasave:b=>{const x=S.media.find(y=>y.id===b.dataset.id);if(!x)return;const t=gv('md-title').trim();if(t)x.title=t;const k=gv('md-kind');if(MK[k])x.kind=k;x.note=gv('md-note').trim();save();closeSheet();},
+  mediadel:b=>{S.media=S.media.filter(y=>y.id!==b.dataset.id);save();closeSheet();},
+  mediaclear:()=>{S.media=S.media.filter(x=>x.status!=='done');U.open.mediad=false;save();}
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.matches('input[data-shop]')){A.shopadd();render();}
+  if(e.key==='Enter'&&e.target.matches('input[data-media]')){A.mediaadd();render();}
 });
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden||!S)return;
